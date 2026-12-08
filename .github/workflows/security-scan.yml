@@ -1,0 +1,56 @@
+name: Security scan
+
+# Scans the published image (:latest, i.e. current main) with Trivy and
+# reports findings in the repository's Security tab (code scanning). Alerts
+# close automatically once a later scan no longer finds them. New CVEs appear
+# without any code change, hence the weekly schedule. Fixes ship by merging the
+# Dependabot PRs (base image digest, pip pins) and deploying the new tag.
+on:
+  schedule:
+    - cron: '0 5 * * 1'      # Mondays 05:00 UTC
+  workflow_dispatch:
+  workflow_run:              # right after main has been built and pushed
+    workflows: [Build]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  trivy:
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read           # pull the image if the package is private
+      security-events: write   # upload SARIF to code scanning
+
+    steps:
+      - name: Image name
+        id: image
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/misp-log-forwarder:latest" >> "$GITHUB_OUTPUT"
+
+      # Pinned by commit SHA: in March 2026 most trivy-action tags were
+      # force-pushed with malicious code (CVE-2026-33634). v0.36.0 is an
+      # immutable release published after the incident. The read-only token is
+      # only needed while the package is private; drop the env block if public.
+      - name: Scan with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          version: v0.76.2
+          image-ref: ${{ steps.image.outputs.ref }}
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-results.sarif
+
+      - name: Upload to Security tab
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-latest

@@ -1,0 +1,5 @@
+# Only requirements.txt and forwarder/ are needed in the build context
+*
+!requirements.txt
+!forwarder/
+forwarder/**/__pycache__

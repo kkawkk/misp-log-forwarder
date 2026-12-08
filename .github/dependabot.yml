@@ -1,0 +1,23 @@
+# Keeps GitHub Actions (SHA pins), the Python base image (digest pin) and the
+# pinned pip packages (requirements*.txt) up to date by opening pull requests.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Stay on Python 3.14 (the image's tested runtime); patch releases and
+      # digest rebuilds still come through. Remove to get minor upgrades.
+      - dependency-name: python
+        update-types: [version-update:semver-minor, version-update:semver-major]
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly

@@ -1,0 +1,16 @@
+# Tool configuration only: the image installs from requirements.txt.
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["S101"]  # assert is how pytest works
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S105", "S106"]  # fake passwords in tests
+"forwarder/db.py" = ["S608"]  # table/schema names are validated identifiers, values are parameters
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
