@@ -37,6 +37,8 @@ class Config:
     connect_timeout: int = 30
     dry_run: bool = False
     poll_interval_seconds: int = 0
+    health_port: int = 0
+    health_max_age_seconds: int = 300
     log_format: str = "json"
 
 
@@ -120,6 +122,13 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         raise ConfigError("LOG_TABLES must list at least one table")
 
     batch_size = _int(env, "BATCH_SIZE", 1000, 1, 10000)
+    poll = _int(env, "POLL_INTERVAL_SECONDS", 0, 0, 3600)
+    health_port = _int(env, "HEALTH_PORT", 0, 0, 65535)
+    if health_port and not poll:
+        raise ConfigError("HEALTH_PORT needs continuous mode (POLL_INTERVAL_SECONDS above 0)")
+    health_max_age = _int(env, "HEALTH_MAX_AGE_SECONDS", 300, 10, 86400)
+    if health_port and health_max_age < 2 * poll:
+        raise ConfigError("HEALTH_MAX_AGE_SECONDS must be at least twice POLL_INTERVAL_SECONDS")
     return Config(
         host=host,
         user=user,
@@ -135,6 +144,8 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         max_rows_per_run=_int(env, "MAX_ROWS_PER_RUN", 100000, batch_size),
         connect_timeout=_int(env, "MYSQL_CONNECT_TIMEOUT", 30, 1, 600),
         dry_run=_bool(env, "DRY_RUN", False),
-        poll_interval_seconds=_int(env, "POLL_INTERVAL_SECONDS", 0, 0, 3600),
+        poll_interval_seconds=poll,
+        health_port=health_port,
+        health_max_age_seconds=health_max_age,
         log_format=log_format,
     )

@@ -61,6 +61,21 @@ With `POLL_INTERVAL_SECONDS` set (e.g. `5`), the process does not exit: it repea
 - Connection problems are logged (`connection_error`) and retried, waiting `POLL_INTERVAL_SECONDS`, doubling up
   to 60 seconds. After a failed pass it reconnects.
 - On SIGTERM (Azure stopping the replica) it finishes the current pass, logs `stopped` and exits with `0`.
+- With `HEALTH_PORT` set, it serves a health endpoint for a liveness probe (see [Health endpoint](#health-endpoint)).
+
+### Health endpoint
+
+With `HEALTH_PORT` (continuous mode only), `GET /healthz` on that port answers:
+
+- `200` while the loop makes progress: a pass completed, or another instance holds the lock and this one is
+  waiting as a standby;
+- `503` once nothing has made progress for `HEALTH_MAX_AGE_SECONDS` (default 300): the database has been
+  unreachable that long, every pass fails, or the process hangs.
+
+The body is JSON, e.g. `{"status": "ok", "state": "forwarding", "seconds_since_progress": 1.2}`. Use it for a
+**liveness** probe only: a failing liveness probe restarts just this container. Do not use it for a readiness
+probe when the forwarder shares a container app with other containers: a failing readiness probe marks the whole
+replica unhealthy, so a database problem would take the other containers out of service too.
 
 ### Delivery guarantees
 
@@ -167,6 +182,8 @@ Environment variables only. All values are validated at startup; any problem exi
 | `MAX_ROWS_PER_RUN` | no | `100000` | Per table and run; at least `BATCH_SIZE` |
 | `DRY_RUN` | no | `false` | `true`: count only, print no rows, change nothing |
 | `POLL_INTERVAL_SECONDS` | no | `0` | `0`: one pass, then exit (scheduled job). `1`–`3600`: [continuous mode](#continuous-mode) |
+| `HEALTH_PORT` | no | `0` | Continuous mode: serve `GET /healthz` on this port (`0`: off). See [Health endpoint](#health-endpoint) |
+| `HEALTH_MAX_AGE_SECONDS` | no | `300` | `/healthz` answers 503 after this long without progress; at least twice `POLL_INTERVAL_SECONDS` |
 | `LOG_FORMAT` | no | `json` | Format of the job's own messages: `json` or `text`. Forwarded rows are always JSON |
 
 Booleans accept `true/false`, `1/0`, `yes/no`, `on/off` (any case). An empty variable means the default.
@@ -179,6 +196,7 @@ Booleans accept `true/false`, `1/0`, `yes/no`, `on/off` (any case). An empty var
 | `connected` | INFO | `mysql_version` |
 | `summary` | INFO, or ERROR if exit code ≠ 0 (continuous mode: only for failed passes, as ERROR) | `forwarded`, `deleted`, `dry_run`, `duration_seconds`, and per table: `forwarded`, `gaps_filled`, `gaps_open`, `gaps_expired`, `deleted`, `last_id`, `backlog`, `reset`, `error` |
 | `already_running` | WARNING | another run holds the lock |
+| `health_endpoint` | INFO | continuous mode with `HEALTH_PORT`: `port`, `path` |
 | `heartbeat` | INFO | continuous mode, every 15 minutes: `cycles`, `forwarded`, `deleted`, `failed_cycles`, `last_ids` |
 | `stopped` | INFO | continuous mode, on SIGTERM: totals since the last heartbeat |
 | `backlog` | WARNING | `MAX_ROWS_PER_RUN` reached for a table |
@@ -250,6 +268,24 @@ ingress:
 4. After creating it: **Application → Scale**: min replicas **1**, max replicas **1**, no scale rules.
    **Revision mode: single.**
 5. Network access to the database as for the job (step 5 above).
+
+### As an extra container in an existing container app
+
+The forwarder can also run as an additional container in another container app, for example the one running
+MISP, with the same environment variables and `POLL_INTERVAL_SECONDS` = `5`. If that app has ingress enabled, the
+portal requires a liveness probe on every container. Since probes can only be HTTP or TCP, enable the
+[health endpoint](#health-endpoint) and probe it:
+
+- Environment variable `HEALTH_PORT` = a port no other container of the app uses (containers of a replica share
+  the network), e.g. `8642`.
+- **Liveness probe**: HTTP GET, path `/healthz`, port `8642`, initial delay `10`, period `30`, timeout `5`,
+  failure threshold `3`.
+- **No readiness probe** on this container (see [Health endpoint](#health-endpoint)). If the portal adds one, point
+  it at the same endpoint only if you accept that a long database outage also marks the other containers unready.
+
+Each replica of the app runs a forwarder; the lock keeps one of them active and the others waiting (and healthy).
+
+### Revisions and restarts
 
 When a new revision starts, the old and new replica run side by side for a moment; the lock keeps the new one
 waiting until the old one has stopped. If the process crashes, Azure restarts it, and it continues from its saved
@@ -323,6 +359,7 @@ forwarder/runner.py      forward / gap tracking / retention, per table
 forwarder/state.py       position and open gaps of a table
 forwarder/rows.py        database row -> JSON object (audit_logs ip and change decoding)
 forwarder/db.py          MySQL queries (PyMySQL)
+forwarder/health.py      optional /healthz endpoint for continuous mode
 forwarder/log.py         JSON / text logging to stdout, password masking
 tests/                   pytest, the database replaced by a fake (no network)
 ```

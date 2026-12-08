@@ -15,6 +15,7 @@ from dataclasses import asdict
 from typing import Any
 
 from . import __version__, config
+from .health import Health, serve
 from .log import Logger
 from .runner import Result, run
 
@@ -86,7 +87,13 @@ def run_once(cfg: config.Config, connect: Callable[[config.Config], Any], log: L
     return EXIT_OK
 
 
-def run_forever(cfg: config.Config, connect: Callable[[config.Config], Any], log: Logger, stop: threading.Event) -> int:
+def run_forever(
+    cfg: config.Config,
+    connect: Callable[[config.Config], Any],
+    log: Logger,
+    stop: threading.Event,
+    health: Health | None = None,
+) -> int:
     db = None
     backoff = cfg.poll_interval_seconds
     waiting_logged = False
@@ -105,6 +112,8 @@ def run_forever(cfg: config.Config, connect: Callable[[config.Config], Any], log
                 backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
                 continue
             if db is None:
+                if health:
+                    health.progress("waiting_for_lock")  # a healthy standby
                 if not waiting_logged:
                     log.warning("already_running", message="another instance holds the lock; waiting for it")
                     waiting_logged = True
@@ -128,6 +137,8 @@ def run_forever(cfg: config.Config, connect: Callable[[config.Config], Any], log
             # the connection may be broken: reconnect (and re-take the lock) before the next cycle
             db.close()
             db = None
+        elif health:
+            health.progress("forwarding")
 
         if time.monotonic() - last_heartbeat >= HEARTBEAT_EVERY_SECONDS:
             log.info("heartbeat", **totals, last_ids={t.table: t.last_id for t in result.tables if not t.error})
@@ -170,6 +181,7 @@ def main(env: dict[str, str] | None = None, connect=None, stop: threading.Event 
         retention_minutes=cfg.retention_minutes,
         gap_timeout_minutes=cfg.gap_timeout_minutes,
         poll_interval_seconds=cfg.poll_interval_seconds,
+        health_port=cfg.health_port,
         tls=cfg.tls,
         dry_run=cfg.dry_run,
     )
@@ -184,11 +196,26 @@ def main(env: dict[str, str] | None = None, connect=None, stop: threading.Event 
     if not cfg.poll_interval_seconds:
         return run_once(cfg, connect, log)
 
+    health = server = None
+    if cfg.health_port:
+        health = Health(cfg.health_max_age_seconds)
+        try:
+            server = serve(health, cfg.health_port)
+        except OSError as exc:
+            log.error("config_error", error=f"HEALTH_PORT {cfg.health_port}: {exc}")
+            return EXIT_CONFIG
+        log.info("health_endpoint", port=server.server_address[1], path="/healthz")
+
     if stop is None:
         stop = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
-    return run_forever(cfg, connect, log, stop)
+    try:
+        return run_forever(cfg, connect, log, stop, health)
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":
