@@ -127,6 +127,8 @@ def test_continuous_deletes_at_most_every_interval(env, capsys, monkeypatch):
     calls = []
     real = db.delete_chunk
     db.delete_chunk = lambda *a: calls.append(a) or real(*a)
+    # time.monotonic() counts from boot: a recently booted machine must still delete in the first cycle
+    monkeypatch.setattr(entry.time, "monotonic", lambda: 5.0)
     main(continuous(env), connect=lambda cfg: db, stop=Cycles(3))
     assert [c[0] for c in calls] == ["logs", "audit_logs"]  # first cycle only, one chunk per table
 

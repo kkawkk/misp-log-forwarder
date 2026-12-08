@@ -90,7 +90,7 @@ def run_forever(cfg: config.Config, connect: Callable[[config.Config], Any], log
     db = None
     backoff = cfg.poll_interval_seconds
     waiting_logged = False
-    last_delete = 0.0
+    last_delete: float | None = None  # monotonic time of the last retention delete; None: not yet
     last_heartbeat = time.monotonic()
     totals = {"cycles": 0, "forwarded": 0, "deleted": 0, "failed_cycles": 0}
 
@@ -114,7 +114,7 @@ def run_forever(cfg: config.Config, connect: Callable[[config.Config], Any], log
             backoff = cfg.poll_interval_seconds
 
         started = time.monotonic()
-        delete = started - last_delete >= DELETE_EVERY_SECONDS
+        delete = last_delete is None or started - last_delete >= DELETE_EVERY_SECONDS
         result = run(db, cfg, log, delete=delete)
         result.duration_seconds = round(time.monotonic() - started, 3)
         if delete:
