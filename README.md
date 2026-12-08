@@ -263,11 +263,54 @@ ingress:
 1. **Container Apps → Create.** Resource group and region of MISP; **Container Apps environment: the same one as
    MISP**.
 2. **Container.** Image as for the job (step 2 above), CPU **0.25**, memory **0.5 Gi**, no command override.
-   Environment variables as for the job (steps 3 and 4 above), plus `POLL_INTERVAL_SECONDS` = `5`.
-3. **Ingress: disabled.** The process serves nothing, so it needs no port and no health probe.
-4. After creating it: **Application → Scale**: min replicas **1**, max replicas **1**, no scale rules.
+   Environment variables as for the job (steps 3 and 4 above), plus `POLL_INTERVAL_SECONDS` = `5` and
+   `HEALTH_PORT` = `8642`.
+3. **Ingress: disabled.** Nothing outside the app needs to reach it; the probe below works without ingress.
+4. **Health probe** (container → **Health probes**):
+   - **Liveness**: enabled, transport **HTTP**, path `/healthz`, port `8642`, initial delay `10` s, period
+     `30` s, timeout `5` s, failure threshold `3`.
+   - **Readiness**: optional while the forwarder is the only container of the app (same settings as liveness).
+     Leave it off if the forwarder shares an app with other containers (see [Health endpoint](#health-endpoint)).
+   - **Startup**: off (the endpoint answers within a second of the container starting).
+
+   With these values, Azure restarts the container about `HEALTH_MAX_AGE_SECONDS` (300 s) plus up to 3 × 30 s after
+   it stops making progress.
+5. After creating it: **Application → Scale**: min replicas **1**, max replicas **1**, no scale rules.
    **Revision mode: single.**
-5. Network access to the database as for the job (step 5 above).
+6. Network access to the database as for the job (step 5 above).
+7. **Test** (see [Testing the probe](#testing-the-probe)).
+
+### Testing the probe
+
+1. **The endpoint answers.** App → **Monitoring → Console** → the forwarder container → `/bin/sh`, then:
+
+   ```sh
+   python -c "import urllib.request as u; r = u.urlopen('http://127.0.0.1:8642/healthz'); print(r.status, r.read().decode())"
+   ```
+
+   Expected: `200 {"status": "ok", "state": "forwarding", ...}` (`waiting_for_lock` on a standby replica). A
+   connection error means `HEALTH_PORT` is not set or differs from the probe's port.
+2. **Azure sees it healthy.** App → **Revisions and replicas** → the active revision → **Replicas**: the forwarder
+   container is *Running*, its **restart count** stays at `0` over the next minutes, and the replica's events show
+   no failed liveness probes. In Log Analytics:
+
+   ```kusto
+   ContainerAppSystemLogs
+   | where ContainerAppName == "<name>"
+   | where Log has_any ("probe", "Probe") or Reason has_any ("Probe", "BackOff", "Restart")
+   | project TimeGenerated, Reason, Log
+   | order by TimeGenerated desc
+   ```
+
+   (or `ContainerAppSystemLogs_CL` with `ContainerAppName_s`, `Reason_s`, `Log_s`).
+3. **A broken forwarder is restarted** (optional; on a test app, since changing a variable creates a new
+   revision and restarts every container of the app). Deploy a revision with `MYSQL_HOST` set to a name that does
+   not resolve and `HEALTH_MAX_AGE_SECONDS` = `60`. The console logs show `connection_error` lines; after about
+   1.5 to 3 minutes the restart count of the forwarder container goes up. Restore the variables afterwards.
+
+A **TCP** liveness probe on a port that another container of the same app listens on (for example the ingress
+target port) always succeeds, because containers of a replica share the network: it checks the other container,
+not the forwarder. Check that the probe's transport is HTTP and its port is `HEALTH_PORT`.
 
 ### As an extra container in an existing container app
 
@@ -278,10 +321,12 @@ portal requires a liveness probe on every container. Since probes can only be HT
 
 - Environment variable `HEALTH_PORT` = a port no other container of the app uses (containers of a replica share
   the network), e.g. `8642`.
-- **Liveness probe**: HTTP GET, path `/healthz`, port `8642`, initial delay `10`, period `30`, timeout `5`,
-  failure threshold `3`.
+- **Liveness probe** as in step 4 above: HTTP, path `/healthz`, port `HEALTH_PORT`. The portal pre-fills the
+  ingress target port; change it, otherwise the probe checks the other container (see
+  [Testing the probe](#testing-the-probe)).
 - **No readiness probe** on this container (see [Health endpoint](#health-endpoint)). If the portal adds one, point
   it at the same endpoint only if you accept that a long database outage also marks the other containers unready.
+- Test as in [Testing the probe](#testing-the-probe).
 
 Each replica of the app runs a forwarder; the lock keeps one of them active and the others waiting (and healthy).
 
