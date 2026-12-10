@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
 
-from . import __version__, config
+from . import build_info, config
 from .health import Health, serve
 from .log import Logger
 from .runner import Result, run
@@ -170,9 +170,11 @@ def main(env: dict[str, str] | None = None, connect=None, stop: threading.Event 
         log.error("config_error", error=str(exc))
         return EXIT_CONFIG
 
+    version, revision = build_info(env)
     log.info(
         "start",
-        version=__version__,
+        version=version,
+        revision=revision,
         mode="continuous" if cfg.poll_interval_seconds else "once",
         host=cfg.host,
         database=cfg.database,

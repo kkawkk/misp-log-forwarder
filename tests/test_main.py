@@ -195,3 +195,14 @@ def test_continuous_heartbeat(env, capsys, monkeypatch):
     beats = [x for x in lines_of(capsys) if x.get("event") == "heartbeat"]
     assert beats[0]["forwarded"] == 1
     assert beats[0]["last_ids"] == {"logs": 1, "audit_logs": 0}
+
+
+def test_start_logs_build_version(env, capsys):
+    _rc, lines = run_main({**env, "FORWARDER_VERSION": "1.2.3", "FORWARDER_REVISION": "abc123"}, FakeDb(), capsys)
+    start = lines[0]
+    assert (start["event"], start["version"], start["revision"]) == ("start", "1.2.3", "abc123")
+
+
+def test_start_without_build_version(env, capsys):
+    _rc, lines = run_main(env, FakeDb(), capsys)
+    assert (lines[0]["version"], lines[0]["revision"]) == ("dev", "unknown")

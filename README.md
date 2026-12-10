@@ -199,7 +199,7 @@ Booleans accept `true/false`, `1/0`, `yes/no`, `on/off` (any case). An empty var
 
 | `event` | Level | Fields |
 |---|---|---|
-| `start` | INFO | version, host, databases, tables, settings (never the password) |
+| `start` | INFO | `version` and `revision` (from the image build: the git tag and commit), host, databases, tables, settings (never the password) |
 | `connected` | INFO | `mysql_version` |
 | `summary` | INFO, or ERROR if exit code ≠ 0 (continuous mode: only for failed passes, as ERROR) | `forwarded`, `deleted`, `dry_run`, `duration_seconds`, and per table: `forwarded`, `gaps_filled`, `gaps_open`, `gaps_expired`, `deleted`, `last_id`, `backlog`, `reset`, `error` |
 | `already_running` | WARNING | another run holds the lock |
