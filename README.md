@@ -227,7 +227,7 @@ docker run --rm \
   -e MYSQL_USER=log_forwarder \
   -e MYSQL_PASSWORD \
   -e DRY_RUN=true \
-  ghcr.io/<owner>/misp-log-forwarder:<tag>
+  ghcr.io/kkawkk/misp-log-forwarder:<tag>
 ```
 
 `-e MYSQL_PASSWORD` without a value takes the password from your environment, so it does not end up in your shell
@@ -243,7 +243,7 @@ history.
    - Settings: **replica timeout 600** seconds, **retry limit 0**, **parallelism 1**, **replica completion
      count 1**. No retries: the next scheduled run picks up where the last one stopped.
 2. **Container.**
-   - Image source *Docker Hub or other registries*; image `ghcr.io/<owner>/misp-log-forwarder:<pinned tag>`
+   - Image source *Docker Hub or other registries*; image `ghcr.io/kkawkk/misp-log-forwarder:<pinned tag>`
      (see [Pinning](#pinning)).
    - If the GHCR package is private: registry login server `ghcr.io`, user name your GitHub user, password a
      GitHub token (classic PAT) with only **`read:packages`**. If the package is public, leave this empty.
@@ -389,7 +389,7 @@ lines that stop appearing.
 
 ## Pinning
 
-Always deploy a **specific SHA or semver tag** (`ghcr.io/<owner>/misp-log-forwarder:1.0.0` or `:sha-1a2b3c4`),
+Always deploy a **specific SHA or semver tag** (`ghcr.io/kkawkk/misp-log-forwarder:1.0.0` or `:sha-1a2b3c4`),
 never `latest`. `latest` follows the main branch: a merged change, or a Dependabot update, would otherwise reach
 your database at the next scheduled run, untested. Upgrade by changing the tag on the job.
 
@@ -423,7 +423,7 @@ by later MISP versions appear in the output without a change to this job.
 ### CI
 
 - `.github/workflows/build.yml`: ruff and pytest, then build the image, smoke-test it, and scan it with Trivy
-  (fails on fixable CRITICAL findings). It pushes to `ghcr.io/<owner>/misp-log-forwarder` only on `main` and
+  (fails on fixable CRITICAL findings). It pushes to `ghcr.io/kkawkk/misp-log-forwarder` only on `main` and
   `v*` tags, never for pull requests. Tags: `sha-<short sha>` always, `latest` on main, `1.2.3` on tag `v1.2.3`.
 - `.github/workflows/security-scan.yml`: a weekly Trivy scan of `:latest` (and right after each main build).
   Results go to the repository's Security tab (code scanning; on private repositories this needs GitHub

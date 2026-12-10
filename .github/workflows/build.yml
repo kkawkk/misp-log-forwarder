@@ -1,6 +1,6 @@
 name: Build
 
-# Published tags (ghcr.io/<owner>/misp-log-forwarder):
+# Published tags (ghcr.io/kkawkk/misp-log-forwarder):
 #   sha-<short sha>   every push to main and every v* tag
 #   latest            current main branch
 #   1.2.3             from a git tag v1.2.3 (plus a GitHub Release, see the release job)
