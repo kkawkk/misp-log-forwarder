@@ -115,7 +115,7 @@ def test_retention_keeps_open_gap_ids(env, out, clock):
     db.add("logs", log_row(2, 300))  # appears after the forward step of the same run would have deleted it
     db.state["logs"] = State(last_id=3, gaps={2: NOW.timestamp()})
     # delete step alone: id 2 is an open gap, so it must survive until forwarded
-    assert db.count_deletable("logs", 3, [2], 0) == 0
+    assert db.count_deletable("logs", 3, [2], NOW.replace(tzinfo=None)) == 0
     run(db, c, out.log, clock)
     assert 2 in ids(out.records())
 
@@ -171,3 +171,34 @@ def test_large_table_in_batches(env, out, clock):
     db = FakeDb({"logs": [log_row(i) for i in range(1, 2501)]})
     run(db, cfg(env, log_tables="logs", batch_size=1000), out.log, clock)
     assert ids(out.records()) == list(range(1, 2501))
+
+
+def test_retention_uses_misp_timezone(env, out, clock):
+    # MISP with TZ=America/New_York (UTC-5 in December) writes `created` five hours behind UTC.
+    def ny_row(i, minutes_ago):
+        return log_row(i, minutes_ago + 300)
+
+    db = FakeDb({"logs": [ny_row(1, 150), ny_row(2, 125), ny_row(3, 100)]})
+    result = run(db, cfg(env, log_tables="logs", misp_timezone="America/New_York"), out.log, clock)
+    assert sorted(db.tables["logs"]) == [3]
+    assert result.tables[0].deleted == 2
+
+
+def test_timestamp_converted_from_misp_timezone(env, out, clock):
+    db = FakeDb({"logs": [log_row(1)]})  # created 12:00 wall clock
+    run(db, cfg(env, log_tables="logs", misp_timezone="America/New_York"), out.log, clock)
+    rec = out.records()[0]
+    assert rec["timestamp"] == "2026-12-08T17:00:00Z"
+    assert rec["created"] == "2026-12-08 12:00:00"  # MISP's value, unchanged
+
+
+def test_repeated_hour_resolved_with_run_time(env, out):
+    from datetime import UTC, datetime
+
+    c = cfg(env, log_tables="logs", misp_timezone="America/New_York", retention_minutes=10000)
+    db = FakeDb({"logs": [log_row(1, created=datetime(2026, 11, 1, 1, 30))]})
+    run(db, c, out.log, lambda: datetime(2026, 11, 1, 5, 30, 2, tzinfo=UTC).timestamp())
+    db.add("logs", log_row(2, created=datetime(2026, 11, 1, 1, 30)))
+    run(db, c, out.log, lambda: datetime(2026, 11, 1, 6, 30, 2, tzinfo=UTC).timestamp())
+    assert [r["timestamp"] for r in out.records()] == ["2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z"]
+    assert [r["created"] for r in out.records()] == ["2026-11-01 01:30:00"] * 2

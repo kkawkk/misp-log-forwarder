@@ -89,20 +89,19 @@ class FakeDb:
     def fetch_ids(self, table: str, ids: list[int]) -> list[dict[str, Any]]:
         return [self.tables[table][i] for i in sorted(ids) if i in self.tables[table]]
 
-    def _deletable(self, table: str, last_id: int, exclude: list[int], minutes: int) -> list[int]:
-        cutoff = (NOW - timedelta(minutes=minutes)).replace(tzinfo=None)
+    def _deletable(self, table: str, last_id: int, exclude: list[int], cutoff: datetime) -> list[int]:
         return [
             i
             for i in sorted(self.tables[table])
             if i <= last_id and i not in exclude and self.tables[table][i]["created"] < cutoff
         ]
 
-    def count_deletable(self, table: str, last_id: int, exclude: list[int], minutes: int) -> int:
-        return len(self._deletable(table, last_id, exclude, minutes))
+    def count_deletable(self, table: str, last_id: int, exclude: list[int], cutoff: datetime) -> int:
+        return len(self._deletable(table, last_id, exclude, cutoff))
 
-    def delete_chunk(self, table: str, last_id: int, exclude: list[int], minutes: int, limit: int) -> int:
+    def delete_chunk(self, table: str, last_id: int, exclude: list[int], cutoff: datetime, limit: int) -> int:
         self._check("delete_chunk")
-        ids = self._deletable(table, last_id, exclude, minutes)[:limit]
+        ids = self._deletable(table, last_id, exclude, cutoff)[:limit]
         for i in ids:
             del self.tables[table][i]
         return len(ids)

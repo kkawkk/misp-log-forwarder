@@ -3,3 +3,5 @@
 PyMySQL==1.2.4
 # Brotli: only to decode audit_logs.change when MISP.log_new_audit_compress is on.
 Brotli==1.2.1
+# tzdata: the IANA time zone database for MISP_TIMEZONE (Alpine's Python has none).
+tzdata==2026.6

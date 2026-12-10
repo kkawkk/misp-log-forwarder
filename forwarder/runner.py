@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from .config import Config
@@ -21,8 +22,8 @@ class Db(Protocol):
     def max_id(self, table: str) -> int | None: ...
     def fetch_after(self, table: str, last_id: int, limit: int) -> list[dict[str, Any]]: ...
     def fetch_ids(self, table: str, ids: list[int]) -> list[dict[str, Any]]: ...
-    def count_deletable(self, table: str, last_id: int, exclude: list[int], minutes: int) -> int: ...
-    def delete_chunk(self, table: str, last_id: int, exclude: list[int], minutes: int, limit: int) -> int: ...
+    def count_deletable(self, table: str, last_id: int, exclude: list[int], cutoff: datetime) -> int: ...
+    def delete_chunk(self, table: str, last_id: int, exclude: list[int], cutoff: datetime, limit: int) -> int: ...
 
 
 @dataclass
@@ -87,13 +88,14 @@ def forward_table(
         state = State()
         res.reset = True
 
+    tz = cfg.tz
     emit: Callable[[dict[str, Any]], None] = (lambda row: None) if cfg.dry_run else log.record
     t = now()
 
     # 1. rows that were missing earlier and have appeared since
     if state.gaps:
         for row in db.fetch_ids(table, sorted(state.gaps)):
-            emit(format_row(table, row))
+            emit(format_row(table, row, tz, t))
             state.gaps.pop(int(row["id"]), None)
             res.forwarded += 1
             res.gaps_filled += 1
@@ -106,7 +108,7 @@ def forward_table(
             rid = int(row["id"])
             if rid > state.last_id + 1 and state.last_id > 0:
                 _add_gap(state, state.last_id + 1, rid - 1, t, table, log)
-            emit(format_row(table, row))
+            emit(format_row(table, row, tz, t))
             state.last_id = rid
             res.forwarded += 1
         if len(rows) < limit:
@@ -130,8 +132,11 @@ def forward_table(
     res.gaps_open = len(state.gaps)
     res.last_id = state.last_id
 
+    # `created` is a wall-clock time in MISP's time zone: compare it with the cutoff in that zone.
+    cutoff = datetime.fromtimestamp(t - cfg.retention_minutes * 60, tz).replace(tzinfo=None)
+
     if cfg.dry_run:
-        res.deleted = db.count_deletable(table, state.last_id, sorted(state.gaps), cfg.retention_minutes)
+        res.deleted = db.count_deletable(table, state.last_id, sorted(state.gaps), cutoff)
         return res
 
     # Saved before deleting and after printing: a crash in between prints rows again (never loses them).
@@ -140,7 +145,7 @@ def forward_table(
     # 4. retention: only rows already forwarded (id <= position, not an open gap)
     exclude = sorted(state.gaps)
     while delete:
-        n = db.delete_chunk(table, state.last_id, exclude, cfg.retention_minutes, DELETE_CHUNK)
+        n = db.delete_chunk(table, state.last_id, exclude, cutoff, DELETE_CHUNK)
         res.deleted += n
         if n < DELETE_CHUNK:
             break

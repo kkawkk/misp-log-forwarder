@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
-from datetime import date, datetime
+from datetime import UTC, date, datetime, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -20,7 +20,7 @@ BROTLI_HEADER = b"\xce\xb2\xcf\x81"
 
 def _scalar(value: Any) -> Any:
     if isinstance(value, datetime):
-        # MISP's own format for `created` (no timezone: MISP writes it in its PHP timezone, UTC in misp-docker)
+        # MISP's own format for `created`, unchanged (no time zone: MISP writes it in its PHP time zone)
         return value.strftime("%Y-%m-%d %H:%M:%S")
     if isinstance(value, date):
         return value.isoformat()
@@ -63,17 +63,44 @@ def level_for(action: Any) -> str:
     return "INFO"
 
 
-def event_time(created: Any) -> str | None:
-    """`created` as ISO 8601 UTC. MISP stores it without a time zone; misp-docker writes UTC."""
+# How far MySQL's clock (which MISP's `created` follows) may run ahead of the job's before a time counts as future.
+CLOCK_SKEW_SECONDS = 300
+
+
+def to_utc(created: datetime, tz: tzinfo = UTC, now: float | None = None) -> datetime:
+    """A naive `created` in time zone `tz` as an aware UTC datetime.
+
+    When clocks go back, one hour of wall-clock times happens twice and `created` alone cannot tell which. Rows are
+    forwarded soon after MISP writes them, so such a time is read as the latest of its two instants that is not
+    after `now` (epoch seconds, the time of the run). Correct for rows forwarded within an hour of being written;
+    without `now`, the first instant.
+    """
+    first = created.replace(tzinfo=tz, fold=0).astimezone(UTC)
+    second = created.replace(tzinfo=tz, fold=1).astimezone(UTC)
+    if first == second or now is None:
+        return first
+    # Both instants must show `created` on the clock; otherwise it is a time skipped when clocks went forward.
+    if any(c.astimezone(tz).replace(tzinfo=None) != created for c in (first, second)):
+        return first
+    limit = now + CLOCK_SKEW_SECONDS
+    past = [c for c in (first, second) if c.timestamp() <= limit]
+    return max(past) if past else first
+
+
+def event_time(created: Any, tz: tzinfo = UTC, now: float | None = None) -> str | None:
+    """`created` as ISO 8601 UTC. MISP stores it without a time zone, in its own time zone `tz` (MISP_TIMEZONE)."""
     if isinstance(created, datetime):
-        return created.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return to_utc(created, tz, now).strftime("%Y-%m-%dT%H:%M:%SZ")
     return None
 
 
-def format_row(table: str, row: dict[str, Any]) -> dict[str, Any]:
+def format_row(table: str, row: dict[str, Any], tz: tzinfo = UTC, now: float | None = None) -> dict[str, Any]:
     """One output object: `timestamp` (when MISP wrote the entry) and `level` first, then MISP's column names and
-    values, then `log_table` naming the source table."""
-    out: dict[str, Any] = {"timestamp": event_time(row.get("created")), "level": level_for(row.get("action"))}
+    values, then `log_table` naming the source table. `now`: the time of the run (see `to_utc`)."""
+    out: dict[str, Any] = {
+        "timestamp": event_time(row.get("created"), tz, now),
+        "level": level_for(row.get("action")),
+    }
     for key, value in row.items():
         if table == "audit_logs" and key == "ip":
             out[key] = _audit_ip(value)

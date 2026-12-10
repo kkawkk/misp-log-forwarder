@@ -6,6 +6,7 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 _TRUE = {"true", "1", "yes", "on"}
 _FALSE = {"false", "0", "no", "off"}
@@ -40,6 +41,22 @@ class Config:
     health_port: int = 0
     health_max_age_seconds: int = 300
     log_format: str = "json"
+    misp_timezone: str = "UTC"
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.misp_timezone)
+
+
+def _timezone(env: Mapping[str, str]) -> str:
+    value = env.get("MISP_TIMEZONE", "").strip() or "UTC"
+    try:
+        ZoneInfo(value)
+    except ZoneInfoNotFoundError, ValueError:
+        raise ConfigError(
+            f"MISP_TIMEZONE must be an IANA time zone such as UTC or America/New_York, got {value!r}"
+        ) from None
+    return value
 
 
 def parse_log_format(env: Mapping[str, str]) -> str:
@@ -148,4 +165,5 @@ def load(env: Mapping[str, str] | None = None) -> Config:
         health_port=health_port,
         health_max_age_seconds=health_max_age,
         log_format=log_format,
+        misp_timezone=_timezone(env),
     )

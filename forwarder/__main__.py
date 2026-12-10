@@ -179,6 +179,7 @@ def main(env: dict[str, str] | None = None, connect=None, stop: threading.Event 
         state_database=cfg.state_database,
         tables=list(cfg.tables),
         retention_minutes=cfg.retention_minutes,
+        misp_timezone=cfg.misp_timezone,
         gap_timeout_minutes=cfg.gap_timeout_minutes,
         poll_interval_seconds=cfg.poll_interval_seconds,
         health_port=cfg.health_port,

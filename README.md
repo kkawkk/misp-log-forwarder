@@ -123,8 +123,14 @@ These are the same fields MISP sends to syslog with `Security.syslog_json_format
 table's columns; `ip` is converted from its packed binary form to text and `change` is decoded to a JSON object
 (also when MISP compresses it with `MISP.log_new_audit_compress`).
 
-`created` is stored without a time zone. misp-docker writes it in UTC, and the job treats it as UTC for
-`timestamp` and for the retention period.
+`created` is stored without a time zone, as a wall-clock time in MISP's own time zone (the `TZ` of the misp-core
+container; UTC by default). Set `MISP_TIMEZONE` to the same zone: the job uses it to convert `created` to UTC for
+`timestamp`, and to compute the retention cutoff. `created` itself is printed unchanged. With a zone that has
+daylight saving time, the hour repeated when clocks go back is ambiguous in `created`. The job reads such a time as
+the latest of its two possible instants that is not after the run, which is right for rows forwarded within an
+hour of being written; a row from the first pass forwarded later (after an outage) gets a `timestamp` an hour late.
+Rows from that hour can also be deleted up to an hour early or late (only rows already forwarded are ever deleted).
+UTC avoids all of this.
 
 The job's own messages are JSON objects too, with `timestamp`, `level` and `event` (see [Job logs](#job-logs)). A
 line with `log_table` is a MISP log row; a line with `event` is a message of the job.
@@ -177,6 +183,7 @@ Environment variables only. All values are validated at startup; any problem exi
 | `STATE_DATABASE` | no | `misp_log_forwarder` | The job's own schema; must differ from `MYSQL_DATABASE` |
 | `LOG_TABLES` | no | `logs,audit_logs` | Tables to forward, from these two |
 | `RETENTION_MINUTES` | no | `120` | Forwarded rows older than this are deleted. `0`: delete as soon as forwarded |
+| `MISP_TIMEZONE` | no | `UTC` | The time zone MISP writes `created` in: the misp-core container's `TZ`, e.g. `America/New_York` (see [Output](#output)) |
 | `GAP_TIMEOUT_MINUTES` | no | `60` | How long to wait for a missing id (see [Gaps](#gaps)) |
 | `BATCH_SIZE` | no | `1000` | Rows per query (1–10000) |
 | `MAX_ROWS_PER_RUN` | no | `100000` | Per table and run; at least `BATCH_SIZE` |

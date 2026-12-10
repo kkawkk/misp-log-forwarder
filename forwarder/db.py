@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import ssl
+from datetime import datetime
 from typing import Any
 
 import pymysql
@@ -47,7 +48,8 @@ class Database:
             cursorclass=pymysql.cursors.DictCursor,
         )
         with self.conn.cursor() as cur:
-            # Compare `created` in UTC (MISP in misp-docker writes it in UTC); never MySQL's server time zone.
+            # The job's own timestamps (forwarder_state.updated) in UTC. Retention compares `created` with a cutoff
+            # computed in MISP's time zone (MISP_TIMEZONE), never with MySQL's clock or time zone.
             cur.execute("SET time_zone = '+00:00'")
 
     def _t(self, table: str) -> str:
@@ -116,22 +118,22 @@ class Database:
                 rows.extend(cur.fetchall())
         return rows
 
-    def _delete_where(self, last_id: int, exclude: list[int], minutes: int) -> tuple[str, list[Any]]:
-        sql = "id <= %s AND created < UTC_TIMESTAMP() - INTERVAL %s MINUTE"
-        params: list[Any] = [last_id, minutes]
+    def _delete_where(self, last_id: int, exclude: list[int], cutoff: datetime) -> tuple[str, list[Any]]:
+        sql = "id <= %s AND created < %s"
+        params: list[Any] = [last_id, cutoff]
         if exclude:
             sql += f" AND id NOT IN ({','.join(['%s'] * len(exclude))})"
             params.extend(exclude)
         return sql, params
 
-    def count_deletable(self, table: str, last_id: int, exclude: list[int], minutes: int) -> int:
-        where, params = self._delete_where(last_id, exclude, minutes)
+    def count_deletable(self, table: str, last_id: int, exclude: list[int], cutoff: datetime) -> int:
+        where, params = self._delete_where(last_id, exclude, cutoff)
         with self.conn.cursor() as cur:
             cur.execute(f"SELECT COUNT(*) AS c FROM {self._t(table)} WHERE {where}", params)
             return int((cur.fetchone() or {}).get("c") or 0)
 
-    def delete_chunk(self, table: str, last_id: int, exclude: list[int], minutes: int, limit: int) -> int:
-        where, params = self._delete_where(last_id, exclude, minutes)
+    def delete_chunk(self, table: str, last_id: int, exclude: list[int], cutoff: datetime, limit: int) -> int:
+        where, params = self._delete_where(last_id, exclude, cutoff)
         with self.conn.cursor() as cur:
             return int(
                 cur.execute(f"DELETE FROM {self._t(table)} WHERE {where} ORDER BY id LIMIT %s", [*params, limit])

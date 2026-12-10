@@ -21,6 +21,7 @@ def test_defaults(env):
     assert cfg.max_rows_per_run == 100000
     assert cfg.dry_run is False
     assert cfg.log_format == "json"
+    assert cfg.misp_timezone == "UTC"
 
 
 def test_password_not_in_repr(env):
@@ -100,3 +101,10 @@ def test_overrides(env):
         True,
         "text",
     )
+
+
+def test_misp_timezone(env):
+    assert load({**env, "MISP_TIMEZONE": "America/New_York"}).misp_timezone == "America/New_York"
+    for bad in ("Mars/Olympus", "../etc/passwd", "UTC+1"):
+        with pytest.raises(ConfigError, match="MISP_TIMEZONE"):
+            load({**env, "MISP_TIMEZONE": bad})
