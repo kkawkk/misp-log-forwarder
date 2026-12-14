@@ -1,4 +1,16 @@
-# Tool configuration only: the image installs from requirements.txt.
+# Metadata and tool configuration only: the image installs from requirements.txt, not from this file.
+[project]
+name = "misp-log-forwarder"
+description = "Scheduled job that prints new MISP audit log rows to stdout as JSON lines and deletes forwarded rows after a retention period"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.14"
+dynamic = ["version"]  # from the image build (git tag), see Dockerfile
+
+[project.urls]
+Source = "https://github.com/kkawkk/misp-log-forwarder"
+
 [tool.ruff]
 line-length = 120
 target-version = "py314"
