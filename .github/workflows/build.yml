@@ -110,13 +110,18 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test (no configuration must exit 2)
+      # The image has no shell: the user is read from the image config
+      - name: Smoke test (no configuration must exit 2, non-root, no shell)
         run: |
           set +e
           docker run --rm misp-log-forwarder:scan
           rc=$?
           [ "$rc" -eq 2 ] || { echo "expected exit code 2, got $rc"; exit 1; }
-          [ "$(docker run --rm --entrypoint id misp-log-forwarder:scan -u)" = "10001" ]
+          user=$(docker image inspect -f '{{.Config.User}}' misp-log-forwarder:scan)
+          [ "$user" = "10001:10001" ] || { echo "expected user 10001:10001, got $user"; exit 1; }
+          if docker run --rm --entrypoint sh misp-log-forwarder:scan -c true 2>/dev/null; then
+            echo "the image has a shell"; exit 1
+          fi
 
       # Pinned by commit SHA: in March 2026 most trivy-action tags were
       # force-pushed with malicious code (CVE-2026-33634). v0.36.0 is an
