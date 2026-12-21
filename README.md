@@ -393,6 +393,24 @@ Always deploy a **specific SHA or semver tag** (`ghcr.io/kkawkk/misp-log-forward
 never `latest`. `latest` follows the main branch: a merged change, or a Dependabot update, would otherwise reach
 your database at the next scheduled run, untested. Upgrade by changing the tag on the job.
 
+### Verifying the image
+
+Every pushed image carries a signed build provenance attestation: it names the repository, workflow and commit
+that built that digest, and is signed with the workflow's GitHub identity (Sigstore). Before you deploy a new
+tag, check it and deploy the digest it reports, so the job runs exactly the image you checked:
+
+```bash
+img=ghcr.io/kkawkk/misp-log-forwarder
+digest=$(docker buildx imagetools inspect "${img}:1.0.0" --format '{{json .Manifest.Digest}}' | tr -d '"')
+gh attestation verify "oci://${img}@${digest}" --repo kkawkk/misp-log-forwarder \
+  --signer-workflow kkawkk/misp-log-forwarder/.github/workflows/build.yml
+# then set the job's image to ${img}@${digest}
+```
+
+The check fails for an image that was not built by this repository's CI, for example one pushed with a leaked
+registry token. Container Apps does not verify signatures itself, so this check belongs in your deployment
+procedure or pipeline.
+
 ## Development
 
 ```bash
@@ -428,7 +446,8 @@ the job logs, or `docker run --entrypoint python` for a look inside a local buil
 
 - `.github/workflows/build.yml`: ruff and pytest, then build the image, smoke-test it, and scan it with Trivy
   (fails on fixable CRITICAL findings). It pushes to `ghcr.io/kkawkk/misp-log-forwarder` only on `main` and
-  `v*` tags, never for pull requests. Tags: `sha-<short sha>` always, `latest` on main, `1.2.3` on tag `v1.2.3`.
+  `v*` tags, never for pull requests, with an SBOM and a signed provenance attestation (see
+  [Verifying the image](#verifying-the-image)). Tags: `sha-<short sha>` always, `latest` on main, `1.2.3` on tag `v1.2.3`.
 - `.github/workflows/security-scan.yml`: a weekly Trivy scan of `:latest` (and right after each main build).
   Results go to the repository's Security tab (code scanning; on private repositories this needs GitHub
   Advanced Security).
